@@ -57,6 +57,7 @@ Environment:
 - `FORGE_VAULT_PATH` — local vault directory for `forge_read_notes_in_vault` + `forge_commit_recipe`. Default: `~/forge-vaults/bluh`.
 - `FORGE_MCP_HOST` — host to bind. Default: `127.0.0.1` (this machine only). Any other host needs `FORGE_MCP_ACCESS_TOKEN`.
 - `FORGE_MCP_ACCESS_TOKEN` — forge-mcp's own token; see "The two tokens". Unset by default.
+- `FORGE_MCP_PUBLIC_HOST` — the one public host name a reverse proxy on this machine forwards (a bare name such as `mcp.example.org`). Unset by default; any other name is answered 421. Needs `FORGE_MCP_ACCESS_TOKEN`.
 - `FORGE_MCP_PORT` — port to bind. Default: `8765`.
 - `FORGE_MCP_BEARER` — the forge-transpile token held by the server. Used by stdio installs, when a request on this machine has no `Authorization` header, and (with an access token) for every call to the service.
 
@@ -105,15 +106,21 @@ Which token goes there: see "The two tokens" below.
 ## The two tokens
 
 - **The forge-transpile token** — the service's token, the value its operator set as `FORGE_TRANSPILE_SECRET`. forge-mcp forwards it on the calls that reach the service; it comes from your client's `Authorization` header, or from `FORGE_MCP_BEARER`. Get it from whoever runs the service you point `FORGE_TRANSPILE_URL` at (for your own service, it is the value you set). Do not copy it out of another app's files.
-- **forge-mcp's access token** — `FORGE_MCP_ACCESS_TOKEN`, a value you invent (for example the output of `openssl rand -hex 32`). Needed only when forge-mcp listens beyond this machine. Clients then send **this** token as `Authorization: Bearer <access token>`, and the server takes the forge-transpile token from its own `FORGE_MCP_BEARER`.
+- **forge-mcp's access token** — `FORGE_MCP_ACCESS_TOKEN`, a value you invent (for example the output of `openssl rand -hex 32`). Needed when forge-mcp listens beyond this machine or sits behind a reverse proxy. Clients then send **this** token as `Authorization: Bearer <access token>`, and the server takes the forge-transpile token from its own `FORGE_MCP_BEARER`.
 
 ## Auth
 
 By default forge-mcp listens on `127.0.0.1`, so only this machine can reach it. It does not validate the forge-transpile token itself — forge-transpile is the source of truth. A 401 or 403 from forge-transpile surfaces as `isError: true` with an actionable message the agent can read (drain CW-MCP-1-B). The local tools (read, write, delete, register a vault) make no call to the service, so on this machine any non-empty bearer reaches them.
 
-On any other host forge-mcp refuses to start without `FORGE_MCP_ACCESS_TOKEN`, and with it every HTTP request must carry that token. The token travels in a header: use TLS (a reverse proxy) if the network is not yours. The stdio transport is not affected.
+On any other host, or with `FORGE_MCP_PUBLIC_HOST` set, forge-mcp refuses to start without `FORGE_MCP_ACCESS_TOKEN`, and with it every HTTP request must carry that token. The token travels in a header: use TLS (a reverse proxy) if the network is not yours. The stdio transport is not affected.
+
+A token must be visible ASCII with no spaces or line breaks. forge-mcp's error messages never repeat a token.
 
 Rotation: change `FORGE_TRANSPILE_SECRET` on forge-transpile, then update the token in your client or in `FORGE_MCP_BEARER`.
+
+## Developing
+
+Run the tests with `venv/bin/python -m pytest -q`. The version the package reports comes from the installed metadata, so after the version in `pyproject.toml` changes, `venv/bin/pip install -e .` refreshes it; until then `test_version_matches_pyproject_when_installed` fails.
 
 ## Related repos
 

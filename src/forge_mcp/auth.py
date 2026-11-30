@@ -46,6 +46,19 @@ class ExtractedBearer:
   token: str
 
 
+def checked_token(token: str, *, where: str = "Authorization header malformed: the token in 'Bearer <token>'") -> str:
+  """Refuse a token that cannot travel in a header: anything but visible ASCII
+  (so no space, tab or line break). The HTTP client repeats such a value in its
+  own error text, which would put it in the agent's transcript.
+  """
+  if not all("!" <= char <= "~" for char in token):
+    raise BearerMalformedError(
+      f"{where} may hold only visible ASCII characters, with no spaces or "
+      "line breaks."
+    )
+  return token
+
+
 def extract_bearer_from_header(header_value: str | None) -> ExtractedBearer:
   """Parse a raw `Authorization` header value.
 
@@ -58,6 +71,9 @@ def extract_bearer_from_header(header_value: str | None) -> ExtractedBearer:
   ASCII space, and the token must be non-empty. Anything else is
   malformed — no lenient fallback so the caller doesn't accidentally
   forward garbage to forge-transpile.
+
+  No message repeats any part of the value: a token pasted without the word
+  'Bearer' would otherwise come back to the agent and stay in its transcript.
   """
   if header_value is None or header_value.strip() == "":
     raise BearerMissingError(
@@ -67,20 +83,20 @@ def extract_bearer_from_header(header_value: str | None) -> ExtractedBearer:
   parts = header_value.split(" ", 1)
   if len(parts) != 2:
     raise BearerMalformedError(
-      "Authorization header malformed: expected 'Bearer <token>', got "
-      f"a single word ({header_value!r})."
+      "Authorization header malformed: expected 'Bearer <token>' (the word "
+      "Bearer, one space, then the token)."
     )
   scheme, token = parts[0], parts[1].strip()
   if scheme.lower() != "bearer":
     raise BearerMalformedError(
-      "Authorization header malformed: expected 'Bearer' scheme, got "
-      f"{scheme!r}."
+      "Authorization header malformed: expected 'Bearer <token>', with "
+      "'Bearer' as the scheme."
     )
   if not token:
     raise BearerMalformedError(
       "Authorization header malformed: 'Bearer ' with no token."
     )
-  return ExtractedBearer(token=token)
+  return ExtractedBearer(token=checked_token(token))
 
 
 def extract_bearer_from_request(request: Any) -> ExtractedBearer:

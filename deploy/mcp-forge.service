@@ -7,9 +7,7 @@
 #
 # Logs: `journalctl -u mcp-forge -f`
 #
-# CW-MCP-1-B: FORGE_MCP_BEARER is a dev fallback only — per-request
-# Bearer arrives on the client's Authorization header. Do NOT set it
-# here in production.
+# Do not put a token in this file: it is world-readable. See EnvironmentFile.
 
 [Unit]
 Description=forge-mcp — MCP server exposing Forge E-- library notes + vault
@@ -23,7 +21,16 @@ Group=forgemcp
 WorkingDirectory=/opt/forge-mcp
 
 # Runtime config. Adjust FORGE_TRANSPILE_URL to your hosted forge-transpile.
+# The server listens on this machine only. FORGE_MCP_PUBLIC_HOST is the one name
+# the reverse proxy forwards: set it to the nginx server_name. With it set the
+# server starts only when FORGE_MCP_ACCESS_TOKEN is set too. No proxy: remove
+# the FORGE_MCP_PUBLIC_HOST line.
 Environment=FORGE_MCP_HOST=127.0.0.1
+Environment=FORGE_MCP_PUBLIC_HOST=mcp.forge.example
+# The two tokens go in this root-only file (chmod 600), never in this unit:
+#   FORGE_MCP_ACCESS_TOKEN=<a long random value you invent>
+#   FORGE_MCP_BEARER=<the forge-transpile token>
+EnvironmentFile=-/etc/forge-mcp/forge-mcp.env
 Environment=FORGE_MCP_PORT=8765
 Environment=FORGE_TRANSPILE_URL=https://forge.thecodingarena.com
 Environment=PYTHONUNBUFFERED=1

@@ -10,6 +10,8 @@ dispatch, and it ships Streamable HTTP transport out of the box
 
 Env:
   FORGE_MCP_PORT — port to bind. Default 8765.
+  FORGE_MCP_PUBLIC_HOST — the one public host name a reverse proxy on this
+    machine forwards to a 127.0.0.1 server. Needs FORGE_MCP_ACCESS_TOKEN.
   FORGE_MCP_HOST — host to bind. Default 127.0.0.1 (this machine only). Any
     other host is refused at start unless FORGE_MCP_ACCESS_TOKEN is set.
   FORGE_MCP_ACCESS_TOKEN — forge-mcp's OWN token (you invent it). When set,
@@ -29,17 +31,20 @@ import hmac
 import ipaddress
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Literal
 
 from mcp.server.fastmcp import Context, FastMCP  # type: ignore[import-untyped]
+from mcp.server.transport_security import TransportSecuritySettings  # type: ignore[import-untyped]
 from mcp.types import CallToolResult, TextContent
 
 from . import __version__
 from .auth import (
   BearerExtractionError,
   auth_error_to_tool_result,
+  checked_token,
   extract_bearer_from_request,
 )
 from .resources.artifact_uri import read_artifact_resource
@@ -114,6 +119,15 @@ def _to_call_tool_result(payload: dict[str, Any]) -> CallToolResult:
   )
 
 
+def _env_bearer() -> str:
+  """FORGE_MCP_BEARER, empty when unset. A value that cannot travel in a header
+  is refused here, by the variable's name and without repeating it."""
+  return checked_token(
+    os.environ.get("FORGE_MCP_BEARER", "").strip(),
+    where="FORGE_MCP_BEARER is malformed: it",
+  )
+
+
 def _bearer_from_context(ctx: Context) -> str:
   """Extract the per-request Bearer, falling back to FORGE_MCP_BEARER.
 
@@ -135,13 +149,13 @@ def _bearer_from_context(ctx: Context) -> str:
       # Try the env fallback before propagating the failure — cohort
       # smoke scripts may hit forge-mcp locally without a full MCP
       # client that sets Authorization.
-      env_bearer = os.environ.get("FORGE_MCP_BEARER", "").strip()
+      env_bearer = _env_bearer()
       if env_bearer:
         return env_bearer
       raise
   # No request context available (shouldn't happen with Streamable HTTP,
   # but be defensive). Fall back to env or raise.
-  env_bearer = os.environ.get("FORGE_MCP_BEARER", "").strip()
+  env_bearer = _env_bearer()
   if env_bearer:
     return env_bearer
   from .auth import BearerMissingError
@@ -180,6 +194,38 @@ def _is_this_machine_only(host: str) -> bool:
     return ipaddress.ip_address(name).is_loopback
   except ValueError:
     return False
+
+
+# One public name a reverse proxy on this machine may forward to a server that
+# listens on 127.0.0.1 (the MCP library answers any other Host name with 421).
+_PUBLIC_HOST_PART = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_PUBLIC_HOST = re.compile(rf"{_PUBLIC_HOST_PART}(?:\.{_PUBLIC_HOST_PART})*")
+
+
+def _public_host() -> str:
+  """FORGE_MCP_PUBLIC_HOST in lower case, empty when unset."""
+  name = os.environ.get("FORGE_MCP_PUBLIC_HOST", "").strip().lower()
+  if name and not (len(name) <= 253 and _PUBLIC_HOST.fullmatch(name)):
+    raise SystemExit(
+      "forge-mcp did not start: FORGE_MCP_PUBLIC_HOST must be a bare host name "
+      "such as mcp.example.org (no scheme, port, path, spaces, list or "
+      "wildcard)."
+    )
+  return name
+
+
+def _transport_security(host: str, public_host: str) -> TransportSecuritySettings | None:
+  """The library's Host and Origin check, with the proxy's public name added.
+  None leaves the library's own default."""
+  if not public_host or not _is_this_machine_only(host):
+    return None
+  local = ("127.0.0.1", "localhost", "[::1]")
+  return TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    allowed_hosts=[f"{name}:*" for name in local] + [public_host, f"{public_host}:*"],
+    allowed_origins=[f"http://{name}:*" for name in local]
+    + [f"https://{public_host}", f"https://{public_host}:*"],
+  )
 
 
 class AccessTokenGate:
@@ -255,6 +301,11 @@ def _make_server(
       raise
   # Local capture so nested handlers keep type-narrow reference.
   registry: VaultRegistry = vault_registry
+  # The public name is accepted only on a server that also checks its own token
+  # (main() refuses to start with one and not the other). stdio has no Host.
+  stdio = os.environ.get("FORGE_MCP_TRANSPORT", "").strip().lower() == "stdio"
+  guarded = bool(os.environ.get("FORGE_MCP_ACCESS_TOKEN", "").strip())
+  public_host = _public_host() if guarded and not stdio else ""
   server: FastMCP = FastMCP(
     name="forge-mcp",
     instructions=(
@@ -264,6 +315,7 @@ def _make_server(
     host=_bind_host(host),
     port=port or int(os.environ.get("FORGE_MCP_PORT", "8765")),
     stateless_http=True,
+    transport_security=_transport_security(_bind_host(host), public_host),
   )
 
   # ---------------------------------------------------------------------------
@@ -1248,6 +1300,15 @@ def main() -> None:
         "FORGE_MCP_HOST unset (it then listens on 127.0.0.1, this machine "
         "only), or set FORGE_MCP_ACCESS_TOKEN to a long random value and give "
         "it to your clients."
+      )
+    if _public_host() and not access_token:
+      raise SystemExit(
+        "forge-mcp did not start: FORGE_MCP_PUBLIC_HOST lets a reverse proxy "
+        "pass other machines' requests to it, and FORGE_MCP_ACCESS_TOKEN is not "
+        "set. Anyone who could reach the proxy could read, change and delete "
+        "notes. Either unset FORGE_MCP_PUBLIC_HOST (this machine only), or set "
+        "FORGE_MCP_ACCESS_TOKEN to a long random value and give it to your "
+        "clients."
       )
   server = _make_server()
   if transport != "stdio" and access_token:

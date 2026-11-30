@@ -161,7 +161,7 @@ Support/Claude/claude_desktop_config.json` on macOS,
     "forge-mcp": {
       "url": "https://mcp.forge.example/mcp",
       "headers": {
-        "Authorization": "Bearer <paste-your-forge-transpile-token>"
+        "Authorization": "Bearer <your-forge-mcp-access-token>"
       }
     }
   }
@@ -220,9 +220,20 @@ sudo systemctl enable --now mcp-forge
 Point nginx (or your reverse proxy) at `127.0.0.1:8765` — the shipped
 `deploy/mcp.forge.example.nginx.conf` is a working template.
 
-A reverse proxy makes a `127.0.0.1` server reachable from elsewhere: set
-`FORGE_MCP_ACCESS_TOKEN` and `FORGE_MCP_BEARER` in the service's environment
-(README, "The two tokens") before you open it.
+A reverse proxy makes a `127.0.0.1` server reachable from elsewhere. Before you
+start the service:
+
+1. In `mcp-forge.service`, set `FORGE_MCP_PUBLIC_HOST` to the `server_name` of
+   your nginx file (both ship as `mcp.forge.example`). Without it the server
+   answers the proxy with 421 (misdirected request).
+2. Create `/etc/forge-mcp/forge-mcp.env`, owned by root, mode 600, with
+   `FORGE_MCP_ACCESS_TOKEN` (a long random value you invent) and
+   `FORGE_MCP_BEARER` (the forge-transpile token). See README, "The two tokens".
+   Without the access token the service does not start.
+3. Clients send the access token, not the forge-transpile token.
+
+Keep `proxy_set_header Host $host;` in nginx. Do not rewrite it to
+`127.0.0.1`: the server could then not tell that other machines reach it.
 
 ## Verifying the install
 
