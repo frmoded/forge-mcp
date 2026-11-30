@@ -10,7 +10,12 @@ dispatch, and it ships Streamable HTTP transport out of the box
 
 Env:
   FORGE_MCP_PORT — port to bind. Default 8765.
-  FORGE_MCP_HOST — host to bind. Default 0.0.0.0.
+  FORGE_MCP_HOST — host to bind. Default 127.0.0.1 (this machine only). Any
+    other host is refused at start unless FORGE_MCP_ACCESS_TOKEN is set.
+  FORGE_MCP_ACCESS_TOKEN — forge-mcp's OWN token (you invent it). When set,
+    every HTTP request must carry it as `Authorization: Bearer <token>`; the
+    forge-transpile token is then taken from FORGE_MCP_BEARER on the server and
+    the access token is never passed on. Not used by the stdio transport.
   FORGE_MCP_BEARER — DEV FALLBACK ONLY. Used when the incoming Streamable
     HTTP request has no Authorization header (e.g., a locally-run test
     without a full MCP client). CW-MCP-1-B extracts per-request Bearer
@@ -20,6 +25,8 @@ Env:
 """
 from __future__ import annotations
 
+import hmac
+import ipaddress
 import logging
 import os
 import sys
@@ -146,6 +153,91 @@ def _bearer_from_context(ctx: Context) -> str:
   )
 
 
+# ---------------------------------------------------------------------------
+# Where the HTTP transports listen, and who may call them
+# ---------------------------------------------------------------------------
+# forge-mcp does not validate the forge-transpile token, and its local tools
+# (read, write, delete, register a vault) need no upstream call. So a server
+# reachable from another machine must check a token of its own on every request.
+
+_DEFAULT_HOST = "127.0.0.1"
+# Forwarded instead of a forge-transpile token when none is configured: local
+# tools work, and a tool that calls the service gets its plain rejection.
+_UPSTREAM_UNSET = "FORGE_MCP_BEARER-not-set"
+
+
+def _bind_host(host: str | None = None) -> str:
+  return host or os.environ.get("FORGE_MCP_HOST", "").strip() or _DEFAULT_HOST
+
+
+def _is_this_machine_only(host: str) -> bool:
+  """True for `localhost` and loopback addresses; any other name or address
+  counts as reachable from elsewhere."""
+  name = host.strip().strip("[]").lower()
+  if name == "localhost":
+    return True
+  try:
+    return ipaddress.ip_address(name).is_loopback
+  except ValueError:
+    return False
+
+
+class AccessTokenGate:
+  """ASGI wrapper used when FORGE_MCP_ACCESS_TOKEN is set.
+
+  Every HTTP request must carry the access token as `Authorization: Bearer
+  <token>`; anything else gets 401 before the MCP app sees it. On an accepted
+  request the header is REPLACED with the forge-transpile token configured on
+  the server, so the access token is never passed on.
+  """
+
+  def __init__(self, app: Any, *, access_token: str, upstream_bearer: str) -> None:
+    self._app = app
+    self._token = access_token.encode("utf-8")
+    self._upstream = (upstream_bearer or _UPSTREAM_UNSET).encode("utf-8")
+
+  def _carries_token(self, headers: list[tuple[bytes, bytes]]) -> bool:
+    given = [value for name, value in headers if name.lower() == b"authorization"]
+    if len(given) != 1:
+      return False
+    scheme, _, token = given[0].partition(b" ")
+    return scheme.lower() == b"bearer" and hmac.compare_digest(token.strip(), self._token)
+
+  async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+    if scope["type"] == "lifespan":
+      await self._app(scope, receive, send)
+      return
+    if scope["type"] != "http":
+      await send({"type": "websocket.close", "code": 1008})
+      return
+    if not self._carries_token(scope["headers"]):
+      body = (
+        b"forge-mcp refused this request: send this server's access token "
+        b"(the value of FORGE_MCP_ACCESS_TOKEN) as 'Authorization: Bearer "
+        b"<access token>'.\n"
+      )
+      await send({
+        "type": "http.response.start",
+        "status": 401,
+        "headers": [
+          (b"content-type", b"text/plain; charset=utf-8"),
+          (b"content-length", str(len(body)).encode("ascii")),
+          (b"www-authenticate", b"Bearer"),
+        ],
+      })
+      await send({"type": "http.response.body", "body": body})
+      return
+    headers = [(n, v) for n, v in scope["headers"] if n.lower() != b"authorization"]
+    headers.append((b"authorization", b"Bearer " + self._upstream))
+    await self._app({**scope, "headers": headers}, receive, send)
+
+
+def _serve_app(app: Any, host: str, port: int) -> None:
+  import uvicorn
+
+  uvicorn.run(app, host=host, port=port, log_level="info")
+
+
 def _make_server(
   host: str | None = None,
   port: int | None = None,
@@ -169,7 +261,7 @@ def _make_server(
       "forge-mcp exposes the Forge E-- library note catalog + vault as tools "
       "and library notes as forge-note:///domain/name resources."
     ),
-    host=host or os.environ.get("FORGE_MCP_HOST", "0.0.0.0"),
+    host=_bind_host(host),
     port=port or int(os.environ.get("FORGE_MCP_PORT", "8765")),
     stateless_http=True,
   )
@@ -1145,7 +1237,28 @@ def main() -> None:
     stream=log_stream,
   )
   log.info("Starting forge-mcp v%s (transport=%s)", __version__, transport)
+  access_token = os.environ.get("FORGE_MCP_ACCESS_TOKEN", "").strip()
+  if transport != "stdio":
+    host = _bind_host()
+    if not _is_this_machine_only(host) and not access_token:
+      raise SystemExit(
+        f"forge-mcp did not start: FORGE_MCP_HOST={host} lets other machines "
+        "reach it, and FORGE_MCP_ACCESS_TOKEN is not set. Anyone who could "
+        "reach it could read, change and delete notes. Either leave "
+        "FORGE_MCP_HOST unset (it then listens on 127.0.0.1, this machine "
+        "only), or set FORGE_MCP_ACCESS_TOKEN to a long random value and give "
+        "it to your clients."
+      )
   server = _make_server()
+  if transport != "stdio" and access_token:
+    app = server.streamable_http_app() if transport == "streamable-http" else server.sse_app()
+    gate = AccessTokenGate(
+      app,
+      access_token=access_token,
+      upstream_bearer=os.environ.get("FORGE_MCP_BEARER", "").strip(),
+    )
+    _serve_app(gate, server.settings.host, server.settings.port)
+    return
   # mypy: FastMCP.run has a Literal-typed transport param, but the
   # `if transport not in (...)` guard above already restricts it to
   # exactly that literal set.

@@ -54,7 +54,7 @@ Expected: Claude calls `forge_read_note_catalog(domain="music")` and shows ~35 c
 ### Troubleshooting Path 0
 
 - **"No tools available" in Claude Desktop**: check the client log (`~/Library/Logs/Claude/mcp*.log` on macOS). Most common cause: `forge-mcp` command not on PATH — try `command: /full/path/to/forge-mcp` in the config.
-- **"forge-transpile rejected the Bearer token (HTTP 401 ...)"**: the token in your config is stale. Refresh via `jq -r '.transpileServiceToken' ~/forge-vaults/bluh/.obsidian/plugins/forge-client-obsidian/data.json` and re-paste.
+- **"forge-transpile rejected the Bearer token (HTTP 401 ...)"**: the token in your config is stale. Get the current forge-transpile token from whoever runs the service and update the config.
 - **`forge_commit_recipe` returns "Vault filesystem unavailable"**: check `FORGE_VAULT_PATH` exists + is a directory. Default is `~/forge-vaults/bluh`.
 - **`forge_read_note_catalog` returns `"No notes found for domain 'music'"`**: forge-transpile is up but /catalog is empty — the deployed service is missing engine chips. Fixed on the forge-transpile side; ping @driver.
 - **Structured content nesting looks weird (`.structuredContent.structuredContent.notes`)**: you're on a pre-CW-MCP-fastmcp-doublewrap build. Upgrade to forge-mcp >= 0.1.0.
@@ -135,18 +135,16 @@ The main packaging decision for us is Python runtime handling: `.mcpb` bundles f
 
 ## Prerequisites
 
-- A **forge-transpile Bearer token** — CW-MCP-1-B does not validate
-  tokens itself; forge-transpile is the source of truth. Grab yours
-  from bluh's plugin settings:
-
-  ```bash
-  jq -r '.transpileServiceToken' \
-    ~/forge-vaults/bluh/.obsidian/plugins/forge-client-obsidian/data.json
-  ```
+- A **forge-transpile Bearer token** — the value the service's operator set
+  as `FORGE_TRANSPILE_SECRET`. forge-mcp does not validate it itself;
+  forge-transpile is the source of truth. Get it from whoever runs the
+  service (README, "The two tokens"); do not copy it out of another app's
+  files.
 
   Rotate this string on the forge-transpile side (see forge-transpile's
   auth.py) whenever you want to revoke access. The token is the ONLY
-  credential forge-mcp forwards.
+  credential forge-mcp forwards. forge-mcp's own `FORGE_MCP_ACCESS_TOKEN`
+  is a different value, needed only beyond this machine.
 
 - **A Claude Desktop install** (or any MCP client that speaks Streamable
   HTTP). This doc uses Claude Desktop as the canonical example.
@@ -179,8 +177,13 @@ Restart Claude Desktop. Ask "list music library notes." Expect a
 ```bash
 docker build -t forge-mcp:latest .
 
-# Point FORGE_TRANSPILE_URL at your forge-transpile deployment.
-docker run --rm -p 8765:8765 \
+# Point FORGE_TRANSPILE_URL at your forge-transpile deployment. The container
+# listens on all its own interfaces, so it needs an access token (README,
+# "The two tokens"); the port is published to this machine only.
+export FORGE_MCP_ACCESS_TOKEN=$(openssl rand -hex 32)
+docker run --rm -p 127.0.0.1:8765:8765 \
+    -e FORGE_MCP_ACCESS_TOKEN \
+    -e FORGE_MCP_BEARER \
     -e FORGE_TRANSPILE_URL=https://forge.thecodingarena.com \
     forge-mcp:latest
 ```
@@ -193,7 +196,7 @@ Your Claude Desktop config points at `http://localhost:8765/mcp`:
     "forge-mcp": {
       "url": "http://localhost:8765/mcp",
       "headers": {
-        "Authorization": "Bearer <paste-your-forge-transpile-token>"
+        "Authorization": "Bearer <your-forge-mcp-access-token>"
       }
     }
   }
@@ -216,6 +219,10 @@ sudo systemctl enable --now mcp-forge
 
 Point nginx (or your reverse proxy) at `127.0.0.1:8765` — the shipped
 `deploy/mcp.forge.example.nginx.conf` is a working template.
+
+A reverse proxy makes a `127.0.0.1` server reachable from elsewhere: set
+`FORGE_MCP_ACCESS_TOKEN` and `FORGE_MCP_BEARER` in the service's environment
+(README, "The two tokens") before you open it.
 
 ## Verifying the install
 
@@ -278,11 +285,10 @@ If your threat model includes untrusted code producers, do NOT rely on forge-mcp
 - **`AUTH_MISSING` in every tool call** — your MCP client isn't sending
   Authorization. Verify the config file syntax; some clients require a
   full-form JSON with `"transport": {"type": "http", ...}`.
-- **`invalid token` (401) despite a valid-looking Bearer** — the token
-  in bluh's `data.json` might be a stale local copy; rotate on
-  forge-transpile and grab the new one from bluh (or set
-  `FORGE_TRANSPILE_SECRET` on forge-transpile to the same string your
-  client sends).
+- **`invalid token` (401) despite a valid-looking Bearer** — your copy of the
+  forge-transpile token might be stale; get the current one from whoever runs
+  the service (for your own, set `FORGE_TRANSPILE_SECRET` on forge-transpile
+  to the same string).
 - **`endpoint has not been implemented yet`** — forge-transpile is
   missing `/catalog` or `/vault/notes`. This is tracked in CW-MCP-1-A
   FEEDBACK §L47; drain 1330 shipped `/catalog` so hosted forge-transpile

@@ -4,14 +4,16 @@
 # copies the venv into a slim image and drops root privileges.
 #
 # Build:   docker build -t forge-mcp:latest .
-# Run:     docker run --rm -p 8765:8765 \
+# Run:     docker run --rm -p 127.0.0.1:8765:8765 \
+#            -e FORGE_MCP_ACCESS_TOKEN -e FORGE_MCP_BEARER \
 #            -e FORGE_TRANSPILE_URL=https://forge.thecodingarena.com \
 #            forge-mcp:latest
 #
-# The image does NOT bake FORGE_MCP_BEARER — auth extraction is per-
-# request per CW-MCP-1-B. FORGE_MCP_BEARER as a container env var is a
-# dev fallback ONLY (see server.py::_bearer_from_context); production
-# clients pass Authorization on each request.
+# The image listens on all of the container's interfaces (FORGE_MCP_HOST
+# below), so it does not start without FORGE_MCP_ACCESS_TOKEN.
+#
+# The image bakes in no token. Clients send the access token; the container's
+# FORGE_MCP_BEARER is what reaches the forge-transpile service.
 
 FROM python:3.12-slim AS builder
 

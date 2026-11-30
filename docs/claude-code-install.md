@@ -10,10 +10,9 @@ Two transports:
 
 - Python 3.12+ (3.11 works but 3.12 matches this repo's mypy target).
 - Claude Code installed (`claude --version` prints something).
-- A forge-transpile Bearer token — fetch it once and stash it:
+- A forge-transpile Bearer token (README, "The two tokens"): get it from whoever runs the service, then export it:
   ```bash
-  export FORGE_MCP_BEARER=$(jq -r '.transpileServiceToken' \
-    ~/forge-vaults/bluh/.obsidian/plugins/forge-client-obsidian/data.json)
+  export FORGE_MCP_BEARER=<your-forge-transpile-token>
   ```
 - A vault directory (`FORGE_VAULT_PATH`) — the same one your Obsidian plugin uses. Default `~/forge-vaults/bluh`.
 
@@ -65,7 +64,7 @@ export FORGE_VAULT_PATH=$HOME/forge-vaults/bluh
 export FORGE_MCP_TRANSPORT=streamable-http
 forge-mcp
 # → 2026-07-14 17:20:00 INFO forge-mcp: Starting forge-mcp v0.1.0 (transport=streamable-http)
-# → listening on 0.0.0.0:8765
+# → listening on 127.0.0.1:8765
 ```
 
 Terminal 2:
@@ -105,7 +104,7 @@ cat ~/forge-vaults/bluh/mcp-scratch/cc-test.md
   - `forge-mcp: command not found` → the pip install went to a venv Claude Code can't reach. Use the absolute path: `-- /full/path/to/forge-mcp` in `claude mcp add`.
   - `Missing FORGE_MCP_BEARER` → the `-e` flags didn't take. Re-run `claude mcp remove forge-mcp && claude mcp add ...` with a fresh terminal that has the env vars.
 
-- **Tool call returns `"forge-transpile rejected the Bearer token (HTTP 401 invalid token). Rotate FORGE_MCP_BEARER..."`** — your token is stale. Refresh from the plugin's `data.json` (see Prerequisites) and re-add the MCP server.
+- **Tool call returns `"forge-transpile rejected the Bearer token (HTTP 401 invalid token). Rotate FORGE_MCP_BEARER..."`** — your token is stale. Get the current forge-transpile token from whoever runs the service (see Prerequisites) and re-add the MCP server.
 
 - **`forge_commit_recipe` returns `"Vault filesystem unavailable"`** — `FORGE_VAULT_PATH` points at a directory that doesn't exist. Create it or point at a real vault. Default is `~/forge-vaults/bluh`.
 

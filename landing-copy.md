@@ -39,7 +39,7 @@ Then add to your Claude Desktop config:
 }
 ```
 
-Grab the token from your Forge Obsidian plugin settings (documented at `docs/install.md` in the repo).
+The token is your forge-transpile token; `docs/install.md` in the repo says where it comes from.
 
 ## 30-second demo storyline
 

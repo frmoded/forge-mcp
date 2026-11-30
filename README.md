@@ -14,9 +14,8 @@
 # 1. Install from PyPI (https://pypi.org/project/forge-recipe-mcp/)
 pip install forge-recipe-mcp
 
-# 2. Fetch your Bearer once and export
-export FORGE_MCP_BEARER=$(jq -r '.transpileServiceToken' \
-  ~/forge-vaults/bluh/.obsidian/plugins/forge-client-obsidian/data.json)
+# 2. Export your forge-transpile token (see "The two tokens" below)
+export FORGE_MCP_BEARER=<your-forge-transpile-token>
 
 # 3. Register with Claude Code
 claude mcp add forge-mcp \
@@ -42,7 +41,11 @@ python -m forge_mcp.server
 
 # Docker
 docker build -t forge-mcp:latest .
-docker run --rm -p 8765:8765 \
+# The container listens on all its own interfaces, so it needs an access token.
+export FORGE_MCP_ACCESS_TOKEN=$(openssl rand -hex 32)
+docker run --rm -p 127.0.0.1:8765:8765 \
+    -e FORGE_MCP_ACCESS_TOKEN \
+    -e FORGE_MCP_BEARER \
     -e FORGE_TRANSPILE_URL=https://forge.thecodingarena.com \
     -e FORGE_VAULT_PATH=/path/to/your/vault \
     forge-mcp:latest
@@ -52,9 +55,10 @@ Environment:
 
 - `FORGE_TRANSPILE_URL` — base URL of the forge-transpile service. Default: `http://localhost:8000`.
 - `FORGE_VAULT_PATH` — local vault directory for `forge_read_notes_in_vault` + `forge_commit_recipe`. Default: `~/forge-vaults/bluh`.
-- `FORGE_MCP_HOST` — host to bind. Default: `0.0.0.0`.
+- `FORGE_MCP_HOST` — host to bind. Default: `127.0.0.1` (this machine only). Any other host needs `FORGE_MCP_ACCESS_TOKEN`.
+- `FORGE_MCP_ACCESS_TOKEN` — forge-mcp's own token; see "The two tokens". Unset by default.
 - `FORGE_MCP_PORT` — port to bind. Default: `8765`.
-- `FORGE_MCP_BEARER` — **dev fallback only**. Per-request Bearer extraction is the primary path (CW-MCP-1-B); this env var only fires when the incoming request has no `Authorization` header. Do NOT set in production.
+- `FORGE_MCP_BEARER` — the forge-transpile token held by the server. Used by stdio installs, when a request on this machine has no `Authorization` header, and (with an access token) for every call to the service.
 
 ## Claude Desktop config
 
@@ -73,12 +77,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 }
 ```
 
-Get your Bearer:
-
-```bash
-jq -r '.transpileServiceToken' \
-    ~/forge-vaults/bluh/.obsidian/plugins/forge-client-obsidian/data.json
-```
+Which token goes there: see "The two tokens" below.
 
 ## Tools
 
@@ -103,11 +102,18 @@ jq -r '.transpileServiceToken' \
 - `forge-artifact:///{run_id}/{artifact_name}` — on-demand binary fetch for run artifacts. Text mimes return via `text`; binaries via base64 `blob`.
 - `forge-recipe:///{note_id}/v{n}` — Recipe body at a specific `recipe_version` (git-tracked vaults only; returns "history unavailable" text otherwise).
 
+## The two tokens
+
+- **The forge-transpile token** — the service's token, the value its operator set as `FORGE_TRANSPILE_SECRET`. forge-mcp forwards it on the calls that reach the service; it comes from your client's `Authorization` header, or from `FORGE_MCP_BEARER`. Get it from whoever runs the service you point `FORGE_TRANSPILE_URL` at (for your own service, it is the value you set). Do not copy it out of another app's files.
+- **forge-mcp's access token** — `FORGE_MCP_ACCESS_TOKEN`, a value you invent (for example the output of `openssl rand -hex 32`). Needed only when forge-mcp listens beyond this machine. Clients then send **this** token as `Authorization: Bearer <access token>`, and the server takes the forge-transpile token from its own `FORGE_MCP_BEARER`.
+
 ## Auth
 
-forge-mcp does NOT validate tokens itself — forge-transpile is the source of truth (guarded by `FORGE_TRANSPILE_SECRET`). Each request's `Authorization: Bearer <token>` header is forwarded verbatim; a 401 or 403 from forge-transpile surfaces as `isError: true` with an actionable message the agent can read (drain CW-MCP-1-B).
+By default forge-mcp listens on `127.0.0.1`, so only this machine can reach it. It does not validate the forge-transpile token itself — forge-transpile is the source of truth. A 401 or 403 from forge-transpile surfaces as `isError: true` with an actionable message the agent can read (drain CW-MCP-1-B). The local tools (read, write, delete, register a vault) make no call to the service, so on this machine any non-empty bearer reaches them.
 
-Rotation is zero-downtime on the forge-mcp side: change `FORGE_TRANSPILE_SECRET` on forge-transpile, update your MCP client's header, done. Old tokens fail on the next request with a clean rejection message.
+On any other host forge-mcp refuses to start without `FORGE_MCP_ACCESS_TOKEN`, and with it every HTTP request must carry that token. The token travels in a header: use TLS (a reverse proxy) if the network is not yours. The stdio transport is not affected.
+
+Rotation: change `FORGE_TRANSPILE_SECRET` on forge-transpile, then update the token in your client or in `FORGE_MCP_BEARER`.
 
 ## Related repos
 
