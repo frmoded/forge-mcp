@@ -51,6 +51,8 @@ from .resources.artifact_uri import read_artifact_resource
 from .resources.note_uri import parse_forge_note_uri, read_note_resource
 from .resources.recipe_uri import read_recipe_resource
 from .tools import (
+  agent_get_request,
+  agent_put_answer,
   check_git_lock,
   commit_recipe,
   compile_recipe,
@@ -117,6 +119,17 @@ def _to_call_tool_result(payload: dict[str, Any]) -> CallToolResult:
     structuredContent=payload.get("structuredContent"),
     isError=bool(payload.get("isError", False)),
   )
+
+
+def _agent_transport(ctx: Context) -> str:
+  """The transport the forge_agent_* tools see: `stdio` only when this server was started for stdio AND the call carries no HTTP request."""
+  try:
+    request = ctx.request_context.request
+  except (AttributeError, LookupError, ValueError):
+    request = None
+  if request is not None:
+    return "streamable-http"
+  return os.environ.get("FORGE_MCP_TRANSPORT", "streamable-http").strip().lower()
 
 
 def _env_bearer() -> str:
@@ -508,6 +521,40 @@ def _make_server(
     result = await list_vaults.run(
       arguments={}, bearer=bearer, vault_registry=registry,
     )
+    return _to_call_tool_result(result)
+
+  # A person's own agent answering a Forge question (stdio only; no bearer is asked or read: they call nothing upstream).
+  @server.tool(
+    name=agent_get_request.TOOL_NAME,
+    description=agent_get_request.DESCRIPTION,
+    structured_output=True,
+  )
+  async def _forge_agent_get_request(
+    ctx: Context,
+    vault: str | None = None,
+  ) -> CallToolResult:
+    args: dict[str, Any] = {}
+    if vault is not None:
+      args["vault"] = vault
+    result = await agent_get_request.run(args, vault_registry=registry, transport=_agent_transport(ctx))
+    return _to_call_tool_result(result)
+
+  @server.tool(
+    name=agent_put_answer.TOOL_NAME,
+    description=agent_put_answer.DESCRIPTION,
+    structured_output=True,
+  )
+  async def _forge_agent_put_answer(
+    ctx: Context,
+    request_id: str,
+    agent: str,
+    answer: dict[str, Any],
+    vault: str | None = None,
+  ) -> CallToolResult:
+    args: dict[str, Any] = {"request_id": request_id, "agent": agent, "answer": answer}
+    if vault is not None:
+      args["vault"] = vault
+    result = await agent_put_answer.run(args, vault_registry=registry, transport=_agent_transport(ctx))
     return _to_call_tool_result(result)
 
   @server.tool(

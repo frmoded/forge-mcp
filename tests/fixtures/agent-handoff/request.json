@@ -1,0 +1,23 @@
+{
+ "v": 1,
+ "id": "mwm0nk74-i00000",
+ "time": "2026-11-18T11:06:40.000Z",
+ "note": "phrases/phrase_001.md",
+ "list_hash": "060d7c84-57",
+ "packet": {
+  "mode": "script",
+  "note_kind": "phrase",
+  "sentence": "swap bars 1 and 2",
+  "list": [
+   "Extend [[bar_005]] to 4 bars, repeating with fills."
+  ],
+  "bar_count": 4,
+  "bar_numbers": [
+   1,
+   2,
+   3,
+   4
+  ]
+ },
+ "message": "{\"state\":{\"note_kind\":\"phrase\",\"script\":[\"Extend [[bar_005]] to 4 bars, repeating with fills.\"],\"bar_count\":4,\"bar_numbers\":[1,2,3,4],\"bar_names\":null},\"previous\":null,\"prompt\":\"swap bars 1 and 2\"}"
+}

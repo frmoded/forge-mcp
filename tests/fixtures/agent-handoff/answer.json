@@ -1,0 +1,11 @@
+{
+ "v": 1,
+ "request_id": "mwm0nk74-i00000",
+ "agent": "claude-code",
+ "card_version": "card-60ebdc9b5616",
+ "answer": {
+  "lines": [
+   "Move bar 1 after bar 2."
+  ]
+ }
+}

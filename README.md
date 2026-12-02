@@ -97,6 +97,37 @@ Which token goes there: see "The two tokens" below.
 
 - `forge_commit_recipe({source, note_id, expected_version?})` — persist Recipe to a vault note (facet-scoped — Description + Python + frontmatter survive byte-for-byte). Bumps `recipe_version` in the note's frontmatter. Optimistic-concurrency via `expected_version`; version-conflict returns `isError:true` with expected + current numbers.
 
+**Your own agent** (stdio only; no token; see "Let your own agent answer a Forge question"):
+
+- `forge_agent_get_request({vault?})` — the question the Obsidian command "Ask my own agent" wrote: its id, the grammar card and its version, and the `message` to answer, exactly as the plugin wrote it into `request.json` (this server builds no message). Writes nothing.
+- `forge_agent_put_answer({vault?, request_id, agent, answer})` — writes `<vault>/.forge/agent/answer.json` and nothing else. `answer` holds exactly one of `lines`, `question`, `error` or `gap`.
+
+## Let your own agent answer a Forge question
+
+For a person who runs the Forge sentence service from their own checkout: your agent reads the question, you preview its answer in Obsidian ("Preview my agent's answer"), and the note changes only when you press Enter there. What the agent reads (the grammar card, your sentence and the note's lines) goes to that agent's model provider.
+
+These two tools work over **stdio only** and refuse every other transport. They need no token and call no service. The grammar card is read (never run) from the file `FORGE_GRAMMAR_CARD_FILE` names, the `grammar_card.py` of your service checkout; it is not part of this package.
+
+Set it up from an empty folder (not inside a vault), so the agent has no other reason to touch your notes:
+
+```bash
+mkdir -p ~/forge-agent-session && cd ~/forge-agent-session
+claude mcp add forge-agent \
+  -e FORGE_MCP_TRANSPORT=stdio \
+  -e "FORGE_VAULTS=my-vault:$HOME/path/to/my-vault" \
+  -e "FORGE_GRAMMAR_CARD_FILE=$HOME/path/to/service-checkout/grammar_card.py" \
+  -- forge-mcp
+```
+
+**Allow the agent only the two `forge_agent_*` tools.** This server also offers tools that write and delete notes. Start the session with no built-in tools and with nothing else allowed (anything not listed is refused without asking):
+
+```bash
+claude --tools "" --permission-mode dontAsk \
+  --allowedTools "mcp__forge-agent__forge_agent_get_request,mcp__forge-agent__forge_agent_put_answer"
+```
+
+Allow rules in your own Claude Code settings still apply; check that none of them covers another tool of this server. Do not give this server a token for this use.
+
 ## Resources
 
 - `forge-note:///{domain}/{name}` — library note content.
